@@ -33,4 +33,12 @@ public def cross {α : Type} [Mul α] [Sub α] (a b : Vector α 3) : Vector α 3
     a[0] * b[1] - a[1] * b[0],
   ]
 
+/-- Compute vector from spherical -/
+public def fromSpherical (phi theta : Float32) : Vector Float32 3 :=
+  #v[
+    phi.cos * theta.sin,
+    phi.sin * theta.sin,
+    theta.cos
+  ]
+
 end Lepat

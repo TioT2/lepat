@@ -1,6 +1,6 @@
 module
 
-import Lepat.Vector
+public import Lepat.Vector
 public import Lepat.Camera
 
 /-!
@@ -59,6 +59,43 @@ public instance : Shape EmptyShape where
   intersect _ _ := none
   checkIntersection _ _ := False
 
+/-- Scene shape -/
+public structure Scene where
+  shapes : Array DynShape
+
+namespace Scene
+
+/-- Make empty scene -/
+public def empty : Scene := { shapes := #[] }
+
+/-- Add shape to scene -/
+public def addShape {α : Type} (self : Scene) (shape : α) [Shape α] : Scene :=
+  let dyn := DynShape.ofShape shape
+  { self with shapes := self.shapes.push dyn }
+
+end Scene
+
+public instance : Shape Scene where
+  intersect scn ray := Id.run $ do
+    let mut nearest := Float.Model.UnpackedFloat.infinity .positive
+      |> Float32.Model.pack
+      |> Float32.ofModel
+    let mut bestIntr := none
+    for shp in scn.shapes do
+      let intr := shp.intersect ray
+      if h : intr.isSome then
+        let intr := intr.get h
+        if intr.distance < nearest then
+          bestIntr := some intr
+          nearest := intr.distance
+    pure bestIntr
+
+  checkIntersection scn ray := Id.run $ do
+    for shape in scn.shapes do
+      if shape.checkIntersection ray then
+        return True
+    return False
+
 /-- Sphere object descriptor -/
 public structure Sphere where
   center : Vector Float32 3
@@ -93,5 +130,43 @@ public instance : Shape Sphere where
 
   checkIntersection (self : Sphere) (ray : Ray) : Bool :=
     (self.intrDist ray).isSome
+
+/-- Flat plane -/
+public structure Plane where
+  normal : Vector Float32 3
+  offset : Float32
+  color : Vector Float32 3
+  emission : Vector Float32 3
+
+namespace Plane
+
+/-- Calculate plane from base -/
+public def fromBase
+  (normal base : Vector Float32 3)
+  (color emission : Vector Float32 3)
+  : Plane :=
+  let normal := normalize normal
+  let offset := normal · base
+  { normal, offset, color, emission }
+
+/-- Calculate intersection distance (may be negative) -/
+public def intrDist (self : Plane) (ray : Ray) : Float32 :=
+  (self.offset - (dotProduct ray.origin self.normal)) / (dotProduct ray.direction self.normal)
+
+end Plane
+
+public instance : Shape Plane where
+  intersect (self : Plane) (ray : Ray) : Option IntersectionInfo := do
+    let dist := self.intrDist ray
+    if dist < 0 then failure
+    pure {
+      distance := dist,
+      normal := self.normal,
+      color := self.color,
+      emission := self.emission,
+    }
+
+  checkIntersection (self : Plane) (ray : Ray) : Bool :=
+    self.intrDist ray > 0
 
 end Lepat

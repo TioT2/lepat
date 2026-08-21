@@ -21,6 +21,7 @@ public def pnmPixel (out : IO.FS.Stream) (r g b : UInt8) : IO Unit := do
 /-- Write single vector pixel of pnm image -/
 public def pnmPixelV (out : IO.FS.Stream) (v : Vector UInt8 3) : IO Unit := do
   out.write $ ByteArray.mk v.toArray
+  -- out.putStr s!"{v[0]} {v[1]} {v[2]} "
 
 /-- Collector frame structure -/
 public structure Frame where
@@ -63,7 +64,7 @@ public def writePnm (self : Frame) (out : IO.FS.Stream) : IO Unit := do
 end Frame
 
 /-- Renderer -/
-public structure Renderer where
+public structure Renderer (shp : Type) [Shape shp] where
   private fromFields ::
   /-- Target frame -/
   frame : Frame
@@ -72,7 +73,7 @@ public structure Renderer where
   random : Random.Xoshiro256ss
 
   /-- RayTraced shape -/
-  shape : DynShape
+  shape : shp
 
   /-- Current camera -/
   camera : Camera
@@ -80,21 +81,30 @@ public structure Renderer where
 namespace Renderer
 
 /-- Construct renderer -/
-public def mk (width : Nat) (height : Nat) (seed : UInt64) : Renderer :=
+public def mk (width : Nat) (height : Nat) (seed : UInt64) : Renderer EmptyShape :=
   {
     frame  := Frame.empty width height,
     random := Random.Xoshiro256ss.mk seed,
-    shape  := DynShape.ofShape EmptyShape.mk,
+    shape  := EmptyShape.mk,
     camera := Camera.mk width height #v[10, 10, 10] (normalize #v[-1, -1, -1]) #v[0, 1, 0]
   }
 
+/-- Change shape type -/
+def mapShape [Shape α] (self : Renderer α) (f : α -> β) [Shape β] : Renderer β :=
+  {
+    frame := self.frame,
+    random := self.random,
+    camera := self.camera,
+    shape := f self.shape
+  }
+
 /-- Set new camera -/
-public def setCamera (self : Renderer) (camera : Camera) : Renderer :=
+public def setCamera [Shape α] (self : Renderer α) (camera : Camera) : Renderer α :=
   { self with camera, frame := self.frame.clear }
 
 /-- Set current shape -/
-public def setShape (self : Renderer) (shape : shp) [Shape shp] : Renderer :=
-  { self with shape := DynShape.ofShape shape, frame := self.frame.clear }
+public def setShape [Shape α] (self : Renderer α) (shape : shp) [Shape shp] : Renderer shp :=
+  self.mapShape (fun _ => shape)
 
 /-- Frame access validation theorem -/
 theorem frame_acc {w h x y : Nat} (hx : x < w) (hy : y < h) : y * w + x < w * h :=
@@ -104,28 +114,81 @@ theorem frame_acc {w h x y : Nat} (hx : x < w) (hy : y < h) : y * w + x < w * h 
     _ ≤ h * w := Nat.mul_le_mul_right w (Nat.add_one_le_of_lt hy)
     _ = w * h := Nat.mul_comm h w
 
+def randomUnitVec3 : Random.Random (Vector Float32 3) := do
+  let pi := Float32.acos (-1)
+  let k1 <- Random.randomUnitFloat32
+  let k2 <- Random.randomUnitFloat32
+  pure $ fromSpherical (2 * pi * k1) (2 * k2 - 1).acos
+
 /-- Render next frame -/
-public def nextFrame (self : Renderer) : Renderer := Id.run $ do
-  let mut random := self.random
-  let mut texture := self.frame.data
+public def nextFrame [Shape α] (self : Renderer α) : Renderer α := Id.run $ do
+  let maxBounce := 4
+  let samples := 64
 
-  let sunDir := Lepat.normalize #v[0.30, 0.47, 0.80]
-  for hy : y in *...self.frame.height do
-    for hx : x in *...self.frame.width do
-      let ray := self.camera.ray (Float32.ofNat x) (Float32.ofNat y)
-      let intr := Lepat.Shape.intersect self.shape ray
-      let color := if h : intr.isSome then
-        let intr := intr.get h
-        let light := Lepat.dotProduct sunDir intr.normal
-        light * intr.color
-      else
-        ray.direction.map fun x => (x + 1) / 2
+  let xtasksState
+    : StateM Random.Xoshiro256ss (Vector (Task $ Vector (Vector Float32 3) self.frame.width) self.frame.height)
+    := Vector.ofFnM fun y => do
+      let random <- get
+      let (r, random) := Random.randomUInt64.run random
+      set random
 
-      texture := texture.set (y * self.frame.width + x) color (frame_acc hx hy)
+      pure $ Task.spawn fun _ => Id.run $ do
+        let mut random := Random.Splitmix64.mk r
+
+        let line := Vector.ofFnM $ fun x => do
+          let mut sum : Vector Float32 _ := #v[0, 0, 0]
+
+          for _ in *...samples do
+            let r <- get
+            let (dx, r) := Random.randomUnitFloat32.run r
+            let (dy, r) := Random.randomUnitFloat32.run r
+            set r
+
+            let mut ray := self.camera.ray (x.toNat.toFloat32 + dx) (y.toNat.toFloat32 + dy)
+            -- collected color
+            let mut color := #v[1, 1, 1]
+            -- incoming light
+            let mut light := #v[0, 0, 0]
+
+            for _ in *...maxBounce do
+              let intr := Lepat.Shape.intersect self.shape ray
+              if h : intr.isSome then
+                let intr := intr.get h
+                light := light + Vector.zipWith (. * .) color intr.emission
+                color := Vector.zipWith (. * .) color intr.color
+
+                let r <- get
+                let (dir, r) := randomUnitVec3.run r
+                set r
+
+                ray := {
+                  origin := ray.get intr.distance + (0.01 : Float32) * intr.normal,
+                  direction := if dir · intr.normal >= 0 then dir else -dir
+                }
+              else
+                break
+
+            sum := sum + light
+          pure sum
+
+        StateT.run' line random
+
+  let (xtasks, random) := xtasksState.run self.random
+
+  -- Merge xtasks inside frame
+  let merge : StateM (Vector (Vector Float32 3) (self.frame.width * self.frame.height)) Unit := do
+    _ <- xtasks.mapFinIdxM $ fun y line hy => do
+      _ <- line.get.mapFinIdxM $ fun x color hx => do
+        let i := y * self.frame.width + x
+        have hi := frame_acc hx hy
+        modify $ fun tex => tex.set i (tex[i]'hi + color) hi
+    pure ()
+
+  let (_, texture) := merge.run self.frame.data
 
   { self with
     random,
-    frame := { self.frame with data := texture, num := self.frame.num + 1 }
+    frame := { self.frame with data := texture, num := self.frame.num + samples }
   }
 
 end Renderer

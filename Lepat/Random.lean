@@ -17,7 +17,7 @@ public class RandomState (α : Type) where
 public structure Random (α : Type) where
   run [RandomState st] (state : st) : α × st
 
-instance : Monad Random where
+public instance : Monad Random where
   pure v := Random.mk fun st =>
     (v, st)
   bind ra f := Random.mk fun st =>
@@ -65,7 +65,7 @@ public def split (self : Splitmix64) : Splitmix64 × Splitmix64 :=
 
 end Splitmix64
 
-instance : RandomState Splitmix64 where
+public instance : RandomState Splitmix64 where
   next := Splitmix64.next
 
 /-- xoshiro256** random generator -/
@@ -102,7 +102,7 @@ public def next (self : Xoshiro256ss) : UInt64 × Xoshiro256ss :=
 
 end Xoshiro256ss
 
-instance : RandomState Xoshiro256ss where
+public instance : RandomState Xoshiro256ss where
   next := Xoshiro256ss.next
 
 end Lepat.Random
