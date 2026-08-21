@@ -1,0 +1,10 @@
+name = "lepat"
+version = "0.1.0"
+defaultTargets = ["lepat"]
+
+[[lean_lib]]
+name = "Lepat"
+
+[[lean_exe]]
+name = "lepat"
+root = "Main"
