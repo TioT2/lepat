@@ -1,6 +1,6 @@
 module
 
-import Lepat.Vector
+public import Lepat.Vector
 
 /-!
 Camera and ray implementation
@@ -10,37 +10,37 @@ namespace Lepat
 
 /-- Direction -/
 public structure Ray where
-  origin : Vector Float32 3
-  direction : Vector Float32 3
+  origin : Vec3 Float32
+  direction : Vec3 Float32
 
 namespace Ray
 
 /-- Get ray position at some offset -/
-public def get (r : Ray) (t : Float32) : Vector Float32 3 :=
-  r.origin + t * r.direction
+public def get (r : Ray) (t : Float32) : Vec3 Float32 :=
+  r.origin + r.direction * t
 
 end Ray
 
 /-- Structure generating rays -/
 public structure Camera where
   private fromVecs ::
-  origin  : Vector Float32 3
-  base    : Vector Float32 3
-  xcoef   : Vector Float32 3
-  ycoef   : Vector Float32 3
+  origin  : Vec3 Float32
+  base    : Vec3 Float32
+  xcoef   : Vec3 Float32
+  ycoef   : Vec3 Float32
 
 namespace Camera
 
 /-- Make camera from certain resolution -/
 public def mk
   (width height : Nat)
-  (origin direction approxUp : Vector Float32 3)
+  (origin direction approxUp : Vec3 Float32)
   : Camera :=
 
   -- Basis
-  let forward := normalize direction
-  let right := normalize $ cross forward approxUp
-  let up := normalize $ cross right forward
+  let forward := direction.normalize
+  let right := (Vec3.cross forward approxUp).normalize
+  let up := (Vec3.cross right forward).normalize
 
   -- Projection width and height
   let fw := Float32.ofNat width
@@ -59,7 +59,7 @@ public def mk
 public def ray (self : Camera) (fx fy : Float32) : Ray :=
   {
     origin := self.origin,
-    direction := normalize $ self.base + fx * self.xcoef + fy * self.ycoef
+    direction := (self.base + fx * self.xcoef + fy * self.ycoef).normalize
   }
 
 end Camera

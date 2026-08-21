@@ -15,13 +15,13 @@ public structure IntersectionInfo where
   distance : Float32
 
   /-- Hit normal -/
-  normal : Vector Float32 3
+  normal : Vec3 Float32
 
   /-- Surface color -/
-  color : Vector Float32 3
+  color : Vec3 Float32
 
   /-- Amount of light emitted by surface -/
-  emission : Vector Float32 3
+  emission : Vec3 Float32
 
 /-- Pathtraced shape class -/
 public class Shape (shp : Type) where
@@ -98,19 +98,19 @@ public instance : Shape Scene where
 
 /-- Sphere object descriptor -/
 public structure Sphere where
-  center : Vector Float32 3
+  center : Vec3 Float32
   radius : Float32
-  color : Vector Float32 3
-  emission : Vector Float32 3
+  color : Vec3 Float32
+  emission : Vec3 Float32
 
 namespace Sphere
 
 /-- Calculate squared intersection distance -/
 public def intrDist (self : Sphere) (ray : Ray) : Option Float32 := do
   let oc := self.center - ray.origin
-  let cproj := oc · ray.direction
+  let cproj := oc.dot ray.direction
   if cproj < 0.0 then failure
-  let dist := quadrance oc - cproj * cproj
+  let dist := oc.quadrance - cproj * cproj
   if dist < -0.001 then failure
   let hip2 := self.radius * self.radius - dist
   if hip2 < 0.0 then failure
@@ -133,25 +133,25 @@ public instance : Shape Sphere where
 
 /-- Flat plane -/
 public structure Plane where
-  normal : Vector Float32 3
+  normal : Vec3 Float32
   offset : Float32
-  color : Vector Float32 3
-  emission : Vector Float32 3
+  color : Vec3 Float32
+  emission : Vec3 Float32
 
 namespace Plane
 
 /-- Calculate plane from base -/
 public def fromBase
-  (normal base : Vector Float32 3)
-  (color emission : Vector Float32 3)
+  (normal base : Vec3 Float32)
+  (color emission : Vec3 Float32)
   : Plane :=
-  let normal := normalize normal
-  let offset := normal · base
+  let normal := normal.normalize
+  let offset := normal.dot base
   { normal, offset, color, emission }
 
 /-- Calculate intersection distance (may be negative) -/
 public def intrDist (self : Plane) (ray : Ray) : Float32 :=
-  (self.offset - (dotProduct ray.origin self.normal)) / (dotProduct ray.direction self.normal)
+  (self.offset - (ray.origin.dot self.normal)) / (ray.direction.dot self.normal)
 
 end Plane
 

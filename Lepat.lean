@@ -19,8 +19,8 @@ public def pnmPixel (out : IO.FS.Stream) (r g b : UInt8) : IO Unit := do
   -- out.putStr s!"{r} {g} {b} "
 
 /-- Write single vector pixel of pnm image -/
-public def pnmPixelV (out : IO.FS.Stream) (v : Vector UInt8 3) : IO Unit := do
-  out.write $ ByteArray.mk v.toArray
+public def pnmPixelV (out : IO.FS.Stream) (v : Vec3 UInt8) : IO Unit := do
+  out.write $ ByteArray.mk #[v.x, v.y, v.z]
   -- out.putStr s!"{v[0]} {v[1]} {v[2]} "
 
 /-- Collector frame structure -/
@@ -28,7 +28,7 @@ public structure Frame where
   width : Nat
   height : Nat
   num : Nat
-  data : Vector (Vector Float32 3) (width * height)
+  data : Vector (Vec3 Float32) (width * height)
 
 namespace Frame
 
@@ -37,13 +37,13 @@ public def empty (width : Nat) (height : Nat) : Frame :=
   {
     width,
     height,
-    data := Vector.replicate _ #v[0, 0, 0],
+    data := Vector.replicate _ (Vec3.mk 0 0 0),
     num := 0
   }
 
 /-- Clear frame contents -/
 public def clear (self : Frame) : Frame :=
-  { self with data := Vector.replicate _ #v[0, 0, 0] }
+  { self with data := Vector.replicate _ (Vec3.mk 0 0 0) }
 
 /-- Frame index validation theorem -/
 public theorem frame_index {w h x y : Nat} (hx : x < w) (hy : y < h) : y * w + x < w * h :=
@@ -86,7 +86,7 @@ public def mk (width : Nat) (height : Nat) (seed : UInt64) : Renderer EmptyShape
     frame  := Frame.empty width height,
     random := Random.Xoshiro256ss.mk seed,
     shape  := EmptyShape.mk,
-    camera := Camera.mk width height #v[10, 10, 10] (normalize #v[-1, -1, -1]) #v[0, 1, 0]
+    camera := Camera.mk width height (Vec3.mk 10 10 10) (Vec3.mk (-1) (-1) (-1)).normalize (Vec3.mk 0 1 0)
   }
 
 /-- Change shape type -/
@@ -114,11 +114,11 @@ theorem frame_acc {w h x y : Nat} (hx : x < w) (hy : y < h) : y * w + x < w * h 
     _ ≤ h * w := Nat.mul_le_mul_right w (Nat.add_one_le_of_lt hy)
     _ = w * h := Nat.mul_comm h w
 
-def randomUnitVec3 : Random.Random (Vector Float32 3) := do
+def randomUnitVec3 : Random.Random (Vec3 Float32) := do
   let pi := Float32.acos (-1)
   let k1 <- Random.randomUnitFloat32
   let k2 <- Random.randomUnitFloat32
-  pure $ fromSpherical (2 * pi * k1) (2 * k2 - 1).acos
+  pure $ Vec3.fromSpherical (2 * pi * k1) (2 * k2 - 1).acos
 
 /-- Render next frame -/
 public def nextFrame [Shape α] (self : Renderer α) : Renderer α := Id.run $ do
@@ -126,7 +126,7 @@ public def nextFrame [Shape α] (self : Renderer α) : Renderer α := Id.run $ d
   let samples := 64
 
   let xtasksState
-    : StateM Random.Xoshiro256ss (Vector (Task $ Vector (Vector Float32 3) self.frame.width) self.frame.height)
+    : StateM Random.Xoshiro256ss (Vector (Task $ Vector (Vec3 Float32) self.frame.width) self.frame.height)
     := Vector.ofFnM fun y => do
       let random <- get
       let (r, random) := Random.randomUInt64.run random
@@ -136,7 +136,7 @@ public def nextFrame [Shape α] (self : Renderer α) : Renderer α := Id.run $ d
         let mut random := Random.Splitmix64.mk r
 
         let line := Vector.ofFnM $ fun x => do
-          let mut sum : Vector Float32 _ := #v[0, 0, 0]
+          let mut sum : Vec3 Float32 := (Vec3.mk 0 0 0)
 
           for _ in *...samples do
             let r <- get
@@ -146,24 +146,24 @@ public def nextFrame [Shape α] (self : Renderer α) : Renderer α := Id.run $ d
 
             let mut ray := self.camera.ray (x.toNat.toFloat32 + dx) (y.toNat.toFloat32 + dy)
             -- collected color
-            let mut color := #v[1, 1, 1]
+            let mut color : Vec3 Float32 := (Vec3.mk 1 1 1)
             -- incoming light
-            let mut light := #v[0, 0, 0]
+            let mut light : Vec3 Float32 := (Vec3.mk 0 0 0)
 
             for _ in *...maxBounce do
               let intr := Lepat.Shape.intersect self.shape ray
               if h : intr.isSome then
                 let intr := intr.get h
-                light := light + Vector.zipWith (. * .) color intr.emission
-                color := Vector.zipWith (. * .) color intr.color
+                light := light + color * intr.emission
+                color := color * intr.color
 
                 let r <- get
                 let (dir, r) := randomUnitVec3.run r
                 set r
 
                 ray := {
-                  origin := ray.get intr.distance + (0.01 : Float32) * intr.normal,
-                  direction := if dir · intr.normal >= 0 then dir else -dir
+                  origin := ray.get intr.distance + intr.normal * (0.01 : Float32),
+                  direction := if dir.dot intr.normal >= 0 then dir else -dir
                 }
               else
                 break
@@ -176,7 +176,7 @@ public def nextFrame [Shape α] (self : Renderer α) : Renderer α := Id.run $ d
   let (xtasks, random) := xtasksState.run self.random
 
   -- Merge xtasks inside frame
-  let merge : StateM (Vector (Vector Float32 3) (self.frame.width * self.frame.height)) Unit := do
+  let merge : StateM (Vector (Vec3 Float32) (self.frame.width * self.frame.height)) Unit := do
     _ <- xtasks.mapFinIdxM $ fun y line hy => do
       _ <- line.get.mapFinIdxM $ fun x color hx => do
         let i := y * self.frame.width + x
